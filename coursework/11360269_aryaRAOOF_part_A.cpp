@@ -60,23 +60,60 @@ void say(const std::string& text) {
 }
 
 // a runner itself
-double sprint_runner(int team, int leg, std::latch& on_blocks, std::latch& gun, std::promise<double> result)) {
+void sprint_runner(int team, int leg, std::latch& on_blocks, std::latch& gun, std::promise<double> result) {
     announce({"ready", team, leg}); // i'm ready
-    double t = random_between(3.0, 5.0); // how fast am i
+    
+    on_blocks.count_down(); // on your marks...
+    gun.wait(); // get set...
+    
+    double t = random_between(3.0, 5.0); // how fast am i?
     sleep_scaled(t); // GO!
     announce({"finish", team, leg, t}); // FINISH!
-    return t; // printout
+
+    result.set_value(t);
+}
+
+void fire_starting_pistol(std::latch& on_blocks, std::latch& gun) {
+    
+    on_blocks.wait();
+    
+    say("The official raises the starting pistol...");
+    say("GO!");
+    
+    gun.count_down();
 }
 
 // the sprint
 void run_sprint() {
     say("100 m: all runners race at once");
     std::vector<double> times;
+    std::vector<std::jthread> runners;
+    std::vector<std::future<double>> futures;
 
-    // do everyone in order (??)
-    for (int team = 0; team < NUM_TEAMS; ++team)
-        for (int leg = 0; leg < LEGS; ++leg)
-            times.push_back(sprint_runner(team, leg));
+    std::latch on_blocks(NUM_TEAMS * LEGS);
+    std::latch gun(1);
+
+    // setup all of the runners
+    for (int team = 0; team < NUM_TEAMS; ++team) {
+        for (int leg = 0; leg < LEGS; ++leg) {
+
+            std::promise<double> result;
+            futures.push_back(result.get_future());
+            runners.emplace_back(sprint_runner, team, leg, std::ref(on_blocks), std::ref(gun), std::move(result));
+        }
+    }
+
+    // go!
+    fire_starting_pistol(on_blocks, gun);
+    for (auto& runner : runners) {
+        runner.join();
+    }
+
+    // results
+    for (auto& future : futures) {
+        times.push_back(future.get());
+    }
+
     for (int team = 0; team < NUM_TEAMS; ++team) {
         double total = 0.0;
         for (int leg = 0; leg < LEGS; ++leg)
